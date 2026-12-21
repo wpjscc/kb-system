@@ -1,0 +1,54 @@
+services:
+  kb:
+    build: .
+    image: kb-system-app:local
+    container_name: kb-system-kb
+    restart: unless-stopped
+    ports:
+      - "8120:8000"
+    volumes:
+      # 知识库根目录：把仓库里的 ./docs 挂进容器 /kb（可写：按名建库时要在 /kb 下建目录）；
+      # 其它宿主目录一律不挂，写入仍限制在 /kb 内、路径守卫之后
+      - ./docs:/kb
+      # 元数据（sqlite）持久化：命名卷，不绑宿主目录
+      - kb_data:/data
+    environment:
+      # 每个变量都可从同目录 .env 覆盖；不写 .env 时用这里的默认值（与 .env.example 一致）
+      KB_ROOT: ${KB_ROOT:-/kb}
+      DATA_DIR: ${DATA_DIR:-/data}
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      CHAT_PROVIDER: ${CHAT_PROVIDER:-ollama}
+      CHAT_MODEL: ${CHAT_MODEL:-qwen2.5:7b}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      PROBE_TIMEOUT: ${PROBE_TIMEOUT:-2.0}
+      INDEX_INTERVAL_SECONDS: ${INDEX_INTERVAL_SECONDS:-60}
+      INDEXER_ENABLED: ${INDEXER_ENABLED:-1}
+      MAX_FILE_BYTES: ${MAX_FILE_BYTES:-5242880}
+      PREVIEW_MAX_BYTES: ${PREVIEW_MAX_BYTES:-1048576}
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-52428800}
+      UNZIP_MAX_FILES: ${UNZIP_MAX_FILES:-1000}
+      UNZIP_MAX_BYTES: ${UNZIP_MAX_BYTES:-209715200}
+      CHUNK_SIZE: ${CHUNK_SIZE:-1000}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-100}
+      EMBED_BATCH_SIZE: ${EMBED_BATCH_SIZE:-32}
+      VECTOR_WEIGHT: ${VECTOR_WEIGHT:-0.7}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - qdrant
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    container_name: kb-system-qdrant
+    restart: unless-stopped
+    # 不写 ports：只在 compose 内网暴露 6333，不占用宿主机的 6333 端口
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+volumes:
+  kb_data:
+  qdrant_data:
