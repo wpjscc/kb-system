@@ -19,27 +19,27 @@
                        ▼
    ┌─────────────────────────────────────────────┐
    │  容器 kb-system-kb（镜像 kb-system-app:local）  │
-   │   uvicorn app.main:app，容器内 8000 → 宿主 8120  │
+   │   uvicorn app.main:app --port 8120（host 网络）    │
    │   ├─ API：/api/health、/api/kb-paths、/api/kbs*、/api/chat │
    │   ├─ 前端：web/index.html（单页）                  │
    │   └─ 索引 worker：按路径排队，启动时 + 每 60s + 手动 resync │
    │        数据：/data/kb.sqlite（命名卷 kb_data）       │
    │        文档：/kb ← 宿主 ./docs（可写挂载）            │
    └─────────────┬───────────────────────┬───────────┘
-                 │ compose 内网             │ host.docker.internal:11434
+                 │ 宿主回环 127.0.0.1:6334    │ 127.0.0.1:11434
                  ▼                           ▼
    ┌───────────────────────────┐    ┌──────────────────────┐
    │ 容器 kb-system-qdrant       │    │ 宿主机 ollama         │
    │ qdrant/qdrant:v1.12.4      │    │ · nomic-embed-text   │
-   │ 只在内网 6333，不发布宿主端口      │    │   嵌入（768 维，必需）  │
+   │ 只回环 127.0.0.1:6334 → 6333      │    │   嵌入（768 维，必需）  │
    │ 数据：命名卷 qdrant_data       │    │ · qwen2.5:7b（聊天，默认） │
    └───────────────────────────┘    └──────────────────────┘
 ```
 
 | 服务 | 作用 | 宿主端口 |
 | --- | --- | --- |
-| `kb` | 应用：API + 前端 + 索引 worker | `8120 → 8000` |
-| `qdrant` | 向量库，只在 compose 内网暴露 6333 | 不发布宿主端口 |
+| `kb` | 应用：API + 前端 + 索引 worker（host 网络） | `8120` |
+| `qdrant` | 向量库 | 只发布到宿主回环 `127.0.0.1:6334`（→ 容器 6333） |
 
 工作原理三步：
 
@@ -53,7 +53,7 @@
 
 ## 二、前置：准备 ollama
 
-ollama 跑在**宿主机**上（容器通过 `host.docker.internal:11434` 访问）。
+ollama 跑在**宿主机**上，kb 容器用 host 网络，直接通过 `127.0.0.1:11434` 访问，所以 **ollama 保持默认只监听 `127.0.0.1` 就行，不需要（也不应该）配成 `0.0.0.0`**：ollama 没有任何鉴权，监听 `0.0.0.0` 会把模型接口开放给宿主机所有网卡（局域网、VPN、所有 docker 网桥）。
 
 1. 安装（官方脚本）：
 
@@ -61,32 +61,14 @@ ollama 跑在**宿主机**上（容器通过 `host.docker.internal:11434` 访问
 curl -fsSL https://ollama.com/install.sh | sh
 ```
 
-2. 让它监听 `0.0.0.0:11434`（默认只听 127.0.0.1，容器进不来），用 systemd 覆盖配置：
+2. 确认 ollama 只监听 `127.0.0.1:11434`（装完默认就是这样，不用改配置）：
 
 ```bash
-systemctl edit ollama
-```
-
-在编辑器里写入（两种写法任选其一）：
-
-```ini
-[Service]
-Environment="OLLAMA_HOST=0.0.0.0:11434"
-```
-
-或：
-
-```ini
-[Service]
-Environment=OLLAMA_HOST=0.0.0.0:11434
-```
-
-保存后生效：
-
-```bash
-systemctl daemon-reload && systemctl restart ollama
+ss -lntp | grep 11434                     # 期望看到 127.0.0.1:11434，不应是 0.0.0.0 或 *
 curl -s http://127.0.0.1:11434/api/tags   # 能返回 JSON 即 OK
 ```
+
+如果之前按旧版文档把 `OLLAMA_HOST=0.0.0.0:11434` 写进过 systemd（`/etc/systemd/system/ollama.service.d/listen.conf` 这类覆盖文件），删掉它或改回 `127.0.0.1:11434`，再 `systemctl daemon-reload && systemctl restart ollama`；确认 `ss -lntp | grep 11434` 只剩 `127.0.0.1:11434`。
 
 3. 拉模型：
 
@@ -303,8 +285,8 @@ cd kb-system && docker compose up -d
 | --- | --- | --- |
 | `KB_ROOT` | `/kb` | 容器内知识库根目录（compose 把 `./docs` 可写挂到这里） |
 | `DATA_DIR` | `/data` | sqlite 所在目录（命名卷 `kb_data`） |
-| `QDRANT_URL` | `http://qdrant:6333` | compose 内网的向量库地址 |
-| `OLLAMA_URL` | `http://host.docker.internal:11434` | 宿主 ollama 地址 |
+| `QDRANT_URL` | `http://127.0.0.1:6334` | qdrant 的宿主回环地址（compose 把 qdrant 的 6333 只映射到 `127.0.0.1:6334`） |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | 宿主 ollama 地址（kb 是 host 网络，走回环；ollama 保持只监听 `127.0.0.1`） |
 | `EMBED_MODEL` | `nomic-embed-text` | 嵌入模型（768 维，必需） |
 | `EMBED_BATCH_SIZE` | `32` | 一次送多少块去 `/api/embed` |
 | `VECTOR_WEIGHT` | `0.7` | 混合检索里向量分量权重（0~1），关键词分量 = 1 - 它 |
@@ -438,15 +420,15 @@ docker compose up -d --build
 
 **`/api/health` 里 ollama=false，或问答报连不上 ollama**
 
-宿主机 ollama 默认只听 `127.0.0.1:11434`，容器访问不到。按第二节把 `OLLAMA_HOST=0.0.0.0:11434` 写进 systemd（`systemctl edit ollama`）并 `systemctl daemon-reload && systemctl restart ollama`；compose 已经配了 `extra_hosts: host.docker.internal:host-gateway`，不用改。验证：`docker compose exec kb python3 -c "import urllib.request;print(urllib.request.urlopen('http://host.docker.internal:11434/api/tags').status)"`。
+kb 容器用 host 网络，直接访问宿主回环 `127.0.0.1:11434`。先确认宿主 ollama 在跑、`ss -lntp | grep 11434` 是 `127.0.0.1:11434`、已 `ollama pull nomic-embed-text`；再在容器里验一次：`docker compose exec -T kb python3 -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:11434/api/tags').status)"`。**不要**为排障把 `OLLAMA_HOST` 改成 `0.0.0.0`：ollama 没有鉴权，暴露出去有风险，host 网络下 `127.0.0.1` 就够。
 
 **端口 8120 被占**
 
-改 `docker-compose.yml` 里 `kb` 的 `ports` 第一段：`"8121:8000"`，再 `docker compose up -d`。页面里所有请求都用相对路径（`/api/...`），换宿主机端口不用改前端；只把访问地址换成新端口即可。如果改的是容器内端口（8000），则两边一起改。
+改 `docker-compose.yml` 里 `kb` 的 `command` 中的 `--port 8121`（host 网络，容器端口就是宿主端口，没有 `ports` 映射），再 `docker compose up -d`。页面里所有请求都用相对路径（`/api/...`），换端口不用改前端；只把访问地址换成新端口即可。
 
 **`docker compose up` 报端口绑定失败 / 6333 冲突？**
 
-本项目的 qdrant 不发布宿主端口（只在内网 6333），不会跟宿主 6333 上的别的服务冲突。若报 `Address already in use`，基本是 8120。
+本项目的 qdrant 只把 6333 映射到宿主回环 `127.0.0.1:6334`（不占宿主 6333），kb 用 host 网络直接监听 8120。若报 `Address already in use`：看是 8120（改 `command` 里的 `--port`）还是 6334（改 qdrant 的 `ports` 与 `QDRANT_URL`）。
 
 **知识库一直 `failed`**
 
