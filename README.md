@@ -2,6 +2,8 @@
 
 独立的知识库问答系统：Python + FastAPI 后端 + 单页前端 + 后台索引 worker，`docker compose` 一键起（应用 + qdrant），嵌入与聊天模型走宿主机上的 ollama（也可切 deepseek）。
 
+> **命名说明**：本项目的 `kb` 都是 **knowledge base（知识库）** 的缩写——仓库名 `kb-system`、compose 服务与容器 `kb` / `kb-system-kb`、容器内的知识库根目录 `/kb`（宿主 `./docs`）、元数据库 `/data/kb.sqlite` 及其 `kb_paths` / `kb_files` 表、接口 `/api/kbs`，以及 Qdrant 集合名 `kb_<sha1(path) 前 12 位>`。与存储单位 KB（千字节）无关。
+
 - 一个「知识库」是一条**条目**（名称 + 仓库 `docs/` 下一个子目录的路径）；**向量数据按路径存**：指向同一路径的多个知识库共用同一个 Qdrant 集合、同一份 manifest 与同步状态。
 - 资料可以直接在页面上传（或 curl 上传，`.zip` 自动解压），自动索引，然后在页面上提问，答案流式输出并带引用（文件 + 行号 / 页 / 段落号 + 片段）。
 - 页面上还能浏览库里的文档树、预览原文（md 渲染、文本/代码行号、PDF 按页文本、docx 段落）、库内搜索，问答引用可点回原文并高亮，也能在页面上删除文档。
